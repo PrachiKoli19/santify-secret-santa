@@ -1,0 +1,102 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Santify serverless backend - Cognito, API Gateway, Lambda and DynamoDB
+Transform: AWS::Serverless-2016-10-31
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 20
+    MemorySize: 256
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref SantifyTable
+Resources:
+  SantifyTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: santify-main
+      BillingMode: PAY_PER_REQUEST
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: InvitationIndex
+          KeySchema:
+            - AttributeName: inviteToken
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: inviteToken
+          AttributeType: S
+  SantifyUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: santify-users
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+  SantifyUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: santify-web
+      UserPoolId: !Ref SantifyUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+  SantifyApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: Prod
+      Cors:
+        AllowMethods: "'GET,POST,PUT,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt SantifyUserPool.Arn
+  SantifyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SantifyTable
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref SantifyApi
+            Path: /{proxy+}
+            Method: ANY
+        Root:
+          Type: Api
+          Properties:
+            RestApiId: !Ref SantifyApi
+            Path: /
+            Method: ANY
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint
+    Value: !Sub 'https://${SantifyApi}.execute-api.${AWS::Region}.amazonaws.com/Prod'
+  UserPoolId:
+    Value: !Ref SantifyUserPool
+  UserPoolClientId:
+    Value: !Ref SantifyUserPoolClient
+  Region:
+    Value: !Ref AWS::Region
